@@ -1,0 +1,7 @@
+# 核心依赖
+pillow>=10.0.0
+python-barcode>=0.15.1
+qrcode>=7.4.2
+
+# 解码后端（任选其一，推荐 zxing-cpp，Windows 无需额外动态库）
+zxing-cpp>=2.2.0

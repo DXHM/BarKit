@@ -1,0 +1,3 @@
+# 备用解码后端（按需安装，不是必需）
+pyzbar>=0.1.9
+opencv-python-headless>=4.8.0

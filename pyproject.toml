@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "barkit"
+version = "1.0.0"
+description = "轻量级条码 / 二维码解码与生成工具（CLI + 交互式菜单）"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "BLACK (DXHM)" }]
+keywords = ["barcode", "qrcode", "code128", "ean13", "cli", "terminal"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Environment :: Console",
+    "Topic :: Multimedia :: Graphics",
+]
+dependencies = [
+    "pillow>=10.0.0",
+    "python-barcode>=0.15.1",
+    "qrcode>=7.4.2",
+    "zxing-cpp>=2.2.0",
+]
+
+[project.optional-dependencies]
+zbar = ["pyzbar>=0.1.9"]
+opencv = ["opencv-python-headless>=4.8.0"]
+dev = ["pytest>=7.0"]
+
+[project.scripts]
+barkit = "barcode_tool.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/DXHM/BarKit"
+
+[tool.setuptools]
+packages = ["barcode_tool"]
