@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "barkit"
-version = "1.0.0"
+version = "1.1.0"
 description = "轻量级条码 / 二维码解码与生成工具（CLI + 交互式菜单）"
 readme = "README.md"
 requires-python = ">=3.9"

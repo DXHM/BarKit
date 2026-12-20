@@ -1,0 +1,11 @@
+# 默认按文本处理，自动识别换行
+* text=auto
+
+# shell 脚本必须保持 LF，否则在 Termux 里会报 /usr/bin/bash^M
+*.sh text eol=lf
+install-termux.sh text eol=lf
+
+# 二进制
+*.png binary
+*.jpg binary
+*.ico binary

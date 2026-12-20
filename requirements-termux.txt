@@ -1,0 +1,8 @@
+# Termux（Android）专用依赖
+# 注意：这里故意不装 zxing-cpp —— Android/aarch64 上 PyPI 没有现成轮子，
+# 安装会触发源码编译，很慢且容易失败。pyzbar + libzbar 在 Termux 上更省事。
+
+pillow>=10.0.0
+python-barcode>=0.15.1
+qrcode>=7.4.2
+pyzbar>=0.1.9

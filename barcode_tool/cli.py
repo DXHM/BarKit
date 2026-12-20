@@ -19,9 +19,9 @@ from pathlib import Path
 
 from PIL import Image
 
-from . import __version__, registry
+from . import __version__, registry, termux
 from .decode import available_backends, decode_image
-from .generate import generate
+from .generate import generate, safe_filename
 from .preview import render
 
 __all__ = ["main", "build_parser"]
@@ -123,6 +123,15 @@ def _outcomes_to_json(outcomes) -> list:
     return payload
 
 
+def _copy_first_result(outcome) -> None:
+    """把第一条结果丢进剪贴板（Termux 下很实用）。"""
+    if not outcome.ok:
+        return
+    text = outcome.results[0].text
+    if termux.clipboard_set(text):
+        print(f"\n已复制到剪贴板：{text}")
+
+
 # --------------------------------------------------------------------------- #
 # 子命令
 # --------------------------------------------------------------------------- #
@@ -142,7 +151,8 @@ def cmd_types(_args) -> int:
 
 def cmd_decode(args) -> int:
     outcomes = []
-    for path in args.images:
+    for raw_path in args.images:
+        path = termux.resolve_input(raw_path)
         outcome = decode_image(path)
         outcomes.append(outcome)
         if not args.json:
@@ -152,6 +162,8 @@ def cmd_decode(args) -> int:
                 width=args.width,
                 mode="ascii" if args.ascii else ("color" if args.color else "blocks"),
             )
+            if args.clipboard:
+                _copy_first_result(outcome)
 
     if args.json or args.output:
         payload = json.dumps(_outcomes_to_json(outcomes), ensure_ascii=False, indent=2)
@@ -203,24 +215,145 @@ def cmd_gen(args) -> int:
 
     print(f"已生成：{written}")
     print(f"类型：{spec.label}    内容：{spec.normalize_content(args.content)}")
+
+    if getattr(args, "to_gallery", False):
+        try:
+            saved = termux.save_to_gallery(written)
+            print(f"已保存到相册：{saved}")
+            termux.toast(f"已保存到相册：{Path(saved).name}")
+        except termux.TermuxError as exc:
+            print(f"保存到相册失败：{exc}")
+            return 1
+
     if args.preview:
         _preview(written, width=args.width, mode="blocks")
     return 0
 
 
+def _require_phone(command: str) -> bool:
+    if termux.is_termux():
+        return True
+    print(f"{command} 只能在 Termux（安卓）里用。")
+    print("电脑上请用：barkit decode <图片路径>")
+    return False
+
+
+def cmd_scan(args) -> int:
+    """相机扫码：拍一张 -> 解码 -> 复制 / Toast 反馈。"""
+    if not _require_phone("scan"):
+        return 2
+
+    try:
+        print(f"正在打开相机（camera={args.camera}），请对准条码…")
+        photo = termux.capture_photo(args.camera)
+    except termux.TermuxError as exc:
+        print(exc)
+        return 2
+
+    print(f"照片：{photo}")
+    outcome = decode_image(str(photo))
+    _print_outcome(
+        outcome,
+        preview=not args.no_preview,
+        width=args.width,
+        mode="blocks",
+    )
+
+    if outcome.ok:
+        if not args.no_clipboard:
+            _copy_first_result(outcome)
+        termux.toast("扫码成功：" + outcome.results[0].text[:40])
+    else:
+        termux.toast("没扫出来，靠近一点、避开反光再试")
+
+    if args.keep:
+        print(f"照片已保留：{photo}")
+    else:
+        try:
+            Path(photo).unlink()
+        except OSError:
+            pass
+
+    return 0 if outcome.ok else 1
+
+
+def cmd_pick(args) -> int:
+    """从相册（系统文件选择器）选一张图解码。"""
+    if not _require_phone("pick"):
+        return 2
+
+    try:
+        print("请在弹出的选择器里选一张图片…")
+        picked = termux.pick_file()
+    except termux.TermuxError as exc:
+        print(exc)
+        return 2
+
+    print(f"已选择：{picked}")
+    outcome = decode_image(str(picked))
+    _print_outcome(
+        outcome, preview=not args.no_preview, width=args.width, mode="blocks"
+    )
+    if outcome.ok and not args.no_clipboard:
+        _copy_first_result(outcome)
+
+    try:
+        Path(picked).unlink()
+    except OSError:
+        pass
+    return 0 if outcome.ok else 1
+
+
+def cmd_recent(args) -> int:
+    """直接解码相册里最新的图片，省掉选择器这一步。"""
+    if not _require_phone("recent"):
+        return 2
+
+    try:
+        images = termux.recent_images(args.limit)
+    except termux.TermuxError as exc:
+        print(exc)
+        return 2
+
+    if not images:
+        print("相册里没找到图片。")
+        return 1
+
+    print("最近的图片：")
+    for index, image in enumerate(images, start=1):
+        print(f"  {index}. {image}")
+    print(f"正在解码第 1 张：{images[0]}")
+
+    outcome = decode_image(str(images[0]))
+    _print_outcome(
+        outcome, preview=not args.no_preview, width=args.width, mode="blocks"
+    )
+    if outcome.ok and not args.no_clipboard:
+        _copy_first_result(outcome)
+    return 0 if outcome.ok else 1
+
+
 # --------------------------------------------------------------------------- #
 # 交互模式
 # --------------------------------------------------------------------------- #
-BANNER = rf"""
-============================================================
-  {BRAND} · 条码 / 二维码工具  v{__version__}
-  解码看内容、生成出新码，一个脚本搞定
-============================================================
-  1. 解码图片（条码 / 二维码）
-  2. 生成条码 / 二维码
-  3. 查看支持的类型
-  q. 退出
-------------------------------------------------------------"""
+def _banner() -> str:
+    lines = [
+        "",
+        "=" * 60,
+        f"  {BRAND} · 条码 / 二维码工具  v{__version__}",
+        "  解码看内容、生成出新码，一个脚本搞定",
+        "=" * 60,
+        "  1. 解码图片（条码 / 二维码）",
+        "  2. 生成条码 / 二维码",
+        "  3. 查看支持的类型",
+    ]
+    if termux.is_termux():
+        lines += [
+            "  4. 相机扫码（拍一张直接解）",
+            "  5. 相册里最近的照片",
+        ]
+    lines += ["  q. 退出", "-" * 60]
+    return "\n".join(lines)
 
 
 def _ask(prompt: str) -> str:
@@ -231,6 +364,7 @@ def _interactive_decode() -> None:
     path = _ask("\n图片路径（留空返回）：")
     if not path:
         return
+    path = termux.resolve_input(path)
     if not os.path.isfile(path):
         print(f"找不到文件：{path}")
         return
@@ -239,9 +373,12 @@ def _interactive_decode() -> None:
     _print_outcome(outcome, preview=True, width=64, mode="blocks")
 
     if outcome.ok:
+        text = "\n".join(item.text for item in outcome.results)
+        if termux.clipboard_set(text):
+            print("已复制到剪贴板。")
+            return
         answer = _ask("\n把结果复制进剪贴板？(y/N)：").lower()
         if answer == "y":
-            text = "\n".join(item.text for item in outcome.results)
             try:
                 import subprocess
 
@@ -309,14 +446,27 @@ def _interactive_generate() -> None:
 
     print(f"\n已生成：{written}")
     print(f"内容：{spec.normalize_content(content)}")
+
+    if termux.is_termux():
+        answer = _ask("保存到相册？(Y/n)：").lower()
+        if answer in ("", "y", "yes"):
+            try:
+                saved = termux.save_to_gallery(written)
+                print(f"已保存到相册：{saved}")
+                termux.toast("BarKit：已保存到相册")
+            except termux.TermuxError as exc:
+                print(f"保存失败：{exc}")
+
     _preview(written, width=72, mode="blocks")
 
 
 def interactive() -> int:
-    print(BANNER)
+    print(_banner())
+    on_phone = termux.is_termux()
+    options = "[1/2/3/4/5/q]" if on_phone else "[1/2/3/q]"
     while True:
         try:
-            choice = input("\n请选择 [1/2/3/q]：").strip().lower()
+            choice = input(f"\n请选择 {options}：").strip().lower()
         except (EOFError, KeyboardInterrupt):
             print("\n已退出。")
             return 0
@@ -330,8 +480,20 @@ def interactive() -> int:
             _interactive_generate()
         elif choice == "3":
             cmd_types(None)
+        elif choice == "4" and on_phone:
+            cmd_scan(
+                argparse.Namespace(
+                    camera=0, keep=False, no_preview=False, width=48, no_clipboard=False
+                )
+            )
+        elif choice == "5" and on_phone:
+            cmd_recent(
+                argparse.Namespace(
+                    limit=5, width=48, no_preview=False, no_clipboard=False
+                )
+            )
         else:
-            print("无效输入，请输入 1、2、3 或 q。")
+            print(f"无效输入，请输入 {options}。")
 
 
 # --------------------------------------------------------------------------- #
@@ -350,6 +512,11 @@ def build_parser() -> argparse.ArgumentParser:
             "  barkit gen code128 9112191011277949   生成 Code 128\n"
             "  barkit gen qr https://github.com/DXHM -o my.png\n"
             "  barkit types                          查看支持的类型\n"
+            "\n手机（Termux）：\n"
+            "  barkit scan                           打开相机拍一张直接解\n"
+            "  barkit pick                           从相册选一张解\n"
+            "  barkit recent                         解相册里最新的图\n"
+            "  barkit gen qr hello --to-gallery      生成并保存到相册\n"
         ),
     )
     parser.add_argument("-V", "--version", action="version", version=f"{BRAND} {__version__}")
@@ -365,6 +532,9 @@ def build_parser() -> argparse.ArgumentParser:
     decode_parser.add_argument("-w", "--width", type=int, default=64, help="预览宽度（字符列数）")
     decode_parser.add_argument("--ascii", action="store_true", help="用 ASCII 字符画预览")
     decode_parser.add_argument("--color", action="store_true", help="真彩色预览")
+    decode_parser.add_argument(
+        "-c", "--clipboard", action="store_true", help="把第一条结果复制到剪贴板（Termux）"
+    )
 
     gen_parser = sub.add_parser("gen", help="生成条码 / 二维码")
     gen_parser.add_argument("type", help="类型，如 code128 / qr，见 barkit types")
@@ -377,7 +547,28 @@ def build_parser() -> argparse.ArgumentParser:
     gen_parser.add_argument("--box-size", type=int, default=10, help="二维码像素块大小")
     gen_parser.add_argument("--ecc", default="M", choices=list("LMQH"), help="二维码容错等级")
     gen_parser.add_argument("--preview", action="store_true", help="生成后打印预览")
+    gen_parser.add_argument(
+        "-g", "--to-gallery", action="store_true", help="生成后保存到手机相册（Termux）"
+    )
     gen_parser.add_argument("-w", "--width", type=int, default=72, help="预览宽度")
+
+    scan_parser = sub.add_parser("scan", help="调用手机相机拍一张并解码（Termux）")
+    scan_parser.add_argument("--camera", type=int, default=0, help="摄像头编号，0 后置，1 前置")
+    scan_parser.add_argument("--keep", action="store_true", help="保留拍到的照片")
+    scan_parser.add_argument("--no-preview", action="store_true", help="不打印图片预览")
+    scan_parser.add_argument("--no-clipboard", action="store_true", help="不把结果复制到剪贴板")
+    scan_parser.add_argument("-w", "--width", type=int, default=48, help="预览宽度")
+
+    pick_parser = sub.add_parser("pick", help="从手机相册选一张图解码（Termux）")
+    pick_parser.add_argument("--no-preview", action="store_true", help="不打印图片预览")
+    pick_parser.add_argument("--no-clipboard", action="store_true", help="不把结果复制到剪贴板")
+    pick_parser.add_argument("-w", "--width", type=int, default=48, help="预览宽度")
+
+    recent_parser = sub.add_parser("recent", help="解码相册里最新的图片（Termux）")
+    recent_parser.add_argument("-n", "--limit", type=int, default=5, help="列出最近几张")
+    recent_parser.add_argument("--no-preview", action="store_true", help="不打印图片预览")
+    recent_parser.add_argument("--no-clipboard", action="store_true", help="不把结果复制到剪贴板")
+    recent_parser.add_argument("-w", "--width", type=int, default=48, help="预览宽度")
 
     return parser
 
@@ -387,17 +578,23 @@ def main(argv=None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
+    handlers = {
+        "types": cmd_types,
+        "decode": cmd_decode,
+        "gen": cmd_gen,
+        "scan": cmd_scan,
+        "pick": cmd_pick,
+        "recent": cmd_recent,
+    }
+
     if not args.command:
         return interactive()
-    if args.command == "types":
-        return cmd_types(args)
-    if args.command == "decode":
-        return cmd_decode(args)
-    if args.command == "gen":
-        return cmd_gen(args)
 
-    parser.print_help()
-    return 0
+    handler = handlers.get(args.command)
+    if handler is None:
+        parser.print_help()
+        return 0
+    return handler(args)
 
 
 if __name__ == "__main__":

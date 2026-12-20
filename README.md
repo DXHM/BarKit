@@ -16,6 +16,7 @@ A lightweight barcode & QR code toolkit for the terminal — decode and generate
 - **自动抢救模糊图**：原图扫不出时，自动尝试旋转 90°/180°/270°、放大、二值化、反色。
 - **内容先校验再生成**：EAN-13 少一位、ITF 奇数位、Code 39 混了小写字母，都会直接告诉你错在哪。
 - **终端可视化**：用 Unicode 半块字符 `█ ▀ ▄` 在终端里还原条码 / 二维码，不用开图片查看器。
+- **手机上也能用**：Termux 里一条命令装好，相机扫、相册读、生成直接进相册，配合 Termux:Widget 一点就开。
 
 ## 安装
 
@@ -38,6 +39,23 @@ pip install -e .
 barkit --version
 ```
 
+### 安卓手机（Termux）
+
+不需要电脑、不需要 root：
+
+```bash
+pkg install git
+git clone https://github.com/DXHM/BarKit.git
+cd BarKit
+bash install-termux.sh
+```
+
+脚本会装好 `python / termux-api / libzbar`、用 pip 安装 `barkit` 命令、申请存储权限，
+并在 `~/.shortcuts` 生成 4 个 Termux:Widget 快捷方式。
+
+再补两个 F-Droid 应用：**Termux:API**（相机、相册、剪贴板）和 **Termux:Widget**（桌面一键按钮）。
+没装 Termux:API 的话，`barkit decode` / `gen` 仍然可用，只是用不了相机和相册。
+
 ## 快速上手
 
 ### 交互式菜单（什么都不用记）
@@ -48,7 +66,7 @@ python barkit.py
 
 ```text
 ============================================================
-  BarKit · 条码 / 二维码工具  v1.0.0
+  BarKit · 条码 / 二维码工具  v1.1.0
   解码看内容、生成出新码，一个脚本搞定
 ============================================================
   1. 解码图片（条码 / 二维码）
@@ -57,6 +75,8 @@ python barkit.py
   q. 退出
 ------------------------------------------------------------
 ```
+
+在手机上会多出两项：`4. 相机扫码`、`5. 相册里最近的照片`。
 
 ### 命令行
 
@@ -97,6 +117,25 @@ barkit types
     位置：(640,1581) (667,569) (752,571) (725,1583)
 ------------------------------------------------------------
 ```
+
+### 手机（Termux）
+
+```bash
+barkit                       # 交互菜单，手机上最顺手
+barkit scan                  # 开相机拍一张 → 解码 → 结果自动进剪贴板
+barkit scan --camera 1       # 用前置摄像头
+barkit scan --keep           # 顺便把拍到的那张留下来
+barkit pick                  # 从相册选一张图解码
+barkit recent                # 直接解相册里最新的照片，不用每次选
+barkit gen qr "hello" -g     # 生成二维码并保存到相册（<相册>/BarKit）
+barkit decode IMG_20261220_101500.jpg   # 相册里的图也能直接按文件名找
+```
+
+`decode` 支持简写：文件不在当前目录时，会自动去 `DCIM/Camera`、`Pictures`、`Download` 里找。
+
+**桌面一键扫码**：装好 Termux:Widget 后，长按桌面 → 小部件 → Termux:Widget，
+会看到 `扫码`、`相册解码`、`最新照片`、`生成二维码` 四个按钮，点一下就直接跑，
+结果会自动复制到剪贴板并弹一个 Toast 提示。
 
 ## 支持的类型
 
@@ -152,11 +191,12 @@ barkit types
 
 | 后端 | 安装 | 优点 | 注意 |
 | --- | --- | --- | --- |
-| zxing-cpp | `pip install zxing-cpp` | 纯轮子、格式识别最准、速度快 | 默认推荐 |
-| pyzbar | `pip install pyzbar` | 老牌稳定 | Windows 需额外 zbar DLL |
+| zxing-cpp | `pip install zxing-cpp` | 纯轮子、格式识别最准、速度快 | 默认推荐（Termux 上没有轮子，别装） |
+| pyzbar | `pip install pyzbar` | 老牌稳定 | Windows 需额外 zbar DLL；Termux 用 `pkg install libzbar` |
 | OpenCV | `pip install opencv-python-headless` | 体量大但通用 | 一维码识别率一般 |
 
 BarKit 会按上面顺序自动探测，只调用装了的后端，扫不出结果再换下一个。
+同一张图上只信任优先级最高的那个后端，避免 OpenCV 的一维码假阳性混进结果。
 
 ## 项目结构
 
@@ -164,6 +204,7 @@ BarKit 会按上面顺序自动探测，只调用装了的后端，扫不出结�
 BarKit/
 ├── barkit.py                  # 入口
 ├── code.py                    # 兼容旧入口（转发到 barkit）
+├── install-termux.sh          # Termux 一键安装 + 快捷方式生成
 ├── barcode_tool/
 │   ├── __init__.py            # 版本信息
 │   ├── checks.py              # 内容校验 + GS1 校验位
@@ -171,10 +212,12 @@ BarKit/
 │   ├── preview.py             # 终端渲染（块 / ASCII / 彩色）
 │   ├── decode.py              # 多后端解码 + 旋转/二值化重试
 │   ├── generate.py            # 一维码与二维码生成
+│   ├── termux.py              # 相机 / 相册 / 剪贴板 / Toast
 │   └── cli.py                 # argparse + 交互菜单
 ├── tests/test_checks.py       # 校验规则单元测试
-├── requirements.txt
-├── requirements-optional.txt
+├── requirements.txt           # 电脑端
+├── requirements-termux.txt    # 手机端（不装 zxing-cpp）
+├── requirements-optional.txt  # 额外解码后端
 ├── pyproject.toml
 └── LICENSE
 ```
